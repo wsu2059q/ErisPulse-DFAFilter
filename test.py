@@ -47,7 +47,7 @@ def dfa_test(dfa):
 
 async def main():
     try:
-        sdk.init()
+        await sdk.init()
         await sdk.adapter.startup()
         sdk.env.set("DFAFilter.words", "傻逼")
 

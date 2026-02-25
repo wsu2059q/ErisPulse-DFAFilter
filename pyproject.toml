@@ -1,0 +1,14 @@
+[project]
+name = "ErisPulse-DFAFilter"
+version = "2.0.0"
+description = "基于DFA算法的敏感词过滤模块"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "wsu2059q", email = "wsu2059@qq.com" }]
+dependencies = []
+[project.urls]
+"homepage" = "https://github.com/wsu2059q/ErisPulse-DFAFilter"
+
+[project.entry-points."erispulse.module"]
+"DFAFilter" = "DFAFilter:Main"

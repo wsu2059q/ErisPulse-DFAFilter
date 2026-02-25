@@ -1,47 +1,52 @@
 from ErisPulse import sdk
+from ErisPulse.Core.Bases import BaseModule
 
-class Main:
-    def __init__(self, sdk):
+class Main(BaseModule):
+    def __init__(self):
         self.sdk = sdk
-        self.logger = sdk.logger
-        self.word_list_key = "DFAFilter.words"  # 初始配置key
-        self.dynamic_words_key = "DFAFilter.dynamic_words"  # 动态存储key
+        self.logger = sdk.logger.get_child("DFAFilter")
         
+        # 存储键
+        self.dynamic_words_key = "dfa_filter.dynamic_words"
+        
+        # 词库数据结构
         self.ban_words_set = set()
         self.ban_words_list = list()
         self.ban_words_dict = dict()
+    
+    @staticmethod
+    def get_load_strategy():
+        from ErisPulse.loaders import ModuleLoadStrategy
+        return ModuleLoadStrategy(
+            lazy_load=True,
+            priority=0
+        )
+    
+    async def on_load(self, event):
+        self._load_words_from_config()
+        self.logger.info(f"DFAFilter 模块已加载, 共有敏感词: {len(self.ban_words_list)}个")
+    
+    async def on_unload(self, event):
+        self.logger.info("DFAFilter 模块已卸载")
+    
+    def _load_words_from_config(self):
+        config = self.sdk.config.getConfig("DFAFilter", {})
+        initial_words = config.get("initial_words", "")
         
-        self._load_words_from_env()
-        
-    def _load_words_from_env(self):
-        # 加载初始配置
-        init_words = self.sdk.env.get(self.word_list_key, "")
-        # 加载动态存储
-        dynamic_words = self.sdk.env.get(self.dynamic_words_key, "")
+        # 从storage加载动态敏感词
+        dynamic_words = self.sdk.storage.get(self.dynamic_words_key, "")
         
         # 合并两个来源的敏感词
-        combined_words = f"{init_words}\n{dynamic_words}".strip()
+        combined_words = f"{initial_words}\n{dynamic_words}".strip()
         
         if combined_words:
             self._load_words(combined_words)
-            init_count = len(init_words.split('\n')) if init_words else 0
+            init_count = len(initial_words.split('\n')) if initial_words else 0
             dynamic_count = len(dynamic_words.split('\n')) if dynamic_words else 0
-            self.logger.debug(f"从环境变量加载敏感词库: 初始配置{init_count}个, 动态存储{dynamic_count}个")
-            self.logger.info(f"DFAFilter 模块已加载, 共有敏感词: {len(self.ban_words_list)}个")
+            self.logger.debug(f"从配置加载敏感词库: 初始配置{init_count}个, 动态存储{dynamic_count}个")
         else:
-            self.logger.debug(f"""未找到配置项 {self.word_list_key}, 请在 env.py 中配置
-
-# 敏感词保持对于大部分敏感词库的兼容,保持一行一个词即可
-sdk.env.set("{self.word_list_key}", '''\
-敏感词1
-敏感词2
-敏感词3
-''')      
-
-""")
-            # 初始化动态存储
-            self.sdk.env.set(self.dynamic_words_key, "")
-            
+            self.logger.debug(f"未找到配置项, 请在 config.toml 中配置 [DFAFilter.initial_words]")
+    
     def filter(self, text, replace_char='*'):
         pos_list = []
         ss = self._draw_words(text, pos_list)
@@ -78,9 +83,9 @@ sdk.env.set("{self.word_list_key}", '''\
                 self._add_to_dict(word)
                 self.logger.debug(f"添加敏感词: {word}")
                 # 更新动态存储
-                current_dynamic = self.sdk.env.get(self.dynamic_words_key, "")
+                current_dynamic = self.sdk.storage.get(self.dynamic_words_key, "")
                 updated_dynamic = f"{current_dynamic}\n{word}".strip()
-                self.sdk.env.set(self.dynamic_words_key, updated_dynamic)
+                self.sdk.storage.set(self.dynamic_words_key, updated_dynamic)
             else:
                 self.logger.debug(f"添加敏感词失败: {word} 已存在")
                 return False
@@ -96,15 +101,16 @@ sdk.env.set("{self.word_list_key}", '''\
             self.ban_words_dict.clear()
             
             # 更新动态存储
-            self.sdk.env.set(self.dynamic_words_key, words_str.strip())
+            self.sdk.storage.set(self.dynamic_words_key, words_str.strip())
             
             # 重新加载所有敏感词（初始配置+动态存储）
-            self._load_words_from_env()
+            self._load_words_from_config()
             self.logger.info(f"敏感词库已更新，当前共有 {len(self.ban_words_list)} 个敏感词")
             return True
         except Exception as e:
             self.logger.error(f"敏感词库更新失败: {e}")
             return False
+    
     def clear(self):
         try:
             self.ban_words_set.clear()
@@ -112,13 +118,14 @@ sdk.env.set("{self.word_list_key}", '''\
             self.ban_words_dict.clear()
             
             # 清空动态存储
-            self.sdk.env.set(self.dynamic_words_key, "")
+            self.sdk.storage.set(self.dynamic_words_key, "")
             
             self.logger.info(f"敏感词库已清空（保留初始配置）")
             return True
         except Exception as e:
             self.logger.error(f"敏感词库清空失败: {e}")
             return False
+    
     def remove(self, word):
         word = str(word)
         if word in self.ban_words_set:
@@ -128,10 +135,10 @@ sdk.env.set("{self.word_list_key}", '''\
             self.logger.debug(f"删除敏感词: {word}")
             
             # 从动态存储中移除
-            current_dynamic = self.sdk.env.get(self.dynamic_words_key, "")
+            current_dynamic = self.sdk.storage.get(self.dynamic_words_key, "")
             if current_dynamic:
                 dynamic_words = [w for w in current_dynamic.split('\n') if w.strip() != word]
-                self.sdk.env.set(self.dynamic_words_key, '\n'.join(dynamic_words))
+                self.sdk.storage.set(self.dynamic_words_key, '\n'.join(dynamic_words))
             return True
         return False
         
